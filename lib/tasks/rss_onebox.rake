@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# Discourse loads a plugin's lib/tasks twice: Plugin::Instance adds the folder as a Rake library, and the plugin's Rails engine, whose root is the plugin directory, loads the same files through its lib/tasks path. Rake appends a task's body on each definition, so without this guard the task would run twice in one invocation.
+return if Rake::Task.task_defined?("rss_onebox:convert")
+
 # Converts topics imported before the plugin was installed, repairs topics converted by 0.1.0 or 0.1.1 with a lowercased URL, and restores topics whose body core replaced with feed content before 0.1.3. Runs as a dry run unless APPLY=1 is set. The rewrite is silent: raw and cook_method are written with update_columns, so no revision, bump, or notification is created and topic dates are unchanged. Posts already holding their target URL with Markdown cooking are skipped, so repeated runs are safe.
 desc "Convert RSS-imported topics in rss_onebox_categories to a onebox of the article URL (dry run unless APPLY=1)"
 task "rss_onebox:convert" => :environment do

@@ -2,7 +2,11 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions 0.2.3 and 0.2.4 added features in patch releases; later feature releases increment the minor version.
 
-## [Unreleased]
+## [0.2.9] - 2026-10-31
+
+### Fixed
+- **YouTube Shorts Treated as Blog Posts**: The plugin recognised YouTube topics only by `youtube.com/watch` links, but YouTube channel feeds list Shorts with `youtube.com/shorts/` links, and RSS Polling on Discourse 2026.10 imports them. Shorts therefore got the blog title format, and the enhance task did not look for their video description. Shorts are now YouTube topics: they get the YouTube title format, the enhance task fills in a missing video description, and running it with `APPLY=1` renames Shorts already imported.
+- **Rake Tasks Running Twice**: Discourse loads a plugin's `lib/tasks` folder twice, once as a Rake library and once through the plugin's Rails engine, so each definition added a second copy of the task's body and `rss_onebox:convert` and `rss_onebox:enhance` ran twice in a single invocation, printing their output twice. With `APPLY=1` the second run found nothing left to change, but `REBAKE=1` rebaked every topic with stored data twice. Each task file now skips its definition when the task already exists, so each task runs once.
 
 ## [0.2.8] - 2026-09-25
 
@@ -97,7 +101,7 @@ All notable changes to this project are documented in this file. The format is b
 - **Convert Task**: `rss_onebox:convert` converts topics imported before installation. It defaults to a dry run, is safe to repeat, and rewrites posts silently.
 - **Settings**: `rss_onebox_enabled` and `rss_onebox_categories`.
 
-[Unreleased]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.8...HEAD
+[0.2.9]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.5...v0.2.6

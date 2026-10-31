@@ -2,7 +2,7 @@
 
 # name: discourse-rss-onebox
 # about: Renders RSS Polling imports in selected categories as a onebox of the article URL, with optional feed summaries, YouTube descriptions, and title formats, and hides "Show Full Post" there
-# version: 0.2.8
+# version: 0.2.9
 # authors: Peter Petrik
 # url: https://github.com/Peter-Petrik/discourse-rss-onebox
 
@@ -77,8 +77,9 @@ module ::DiscourseRssOnebox
   end
   TITLE_PLACEHOLDERS = /%\{(title|source)\}/
 
+  # True for YouTube video links: regular videos (/watch) and Shorts (/shorts/), which YouTube channel feeds list with their own link form.
   def self.youtube_url?(url)
-    url.to_s.match?(%r{\Ahttps?://(www\.)?youtube\.com/watch}i)
+    url.to_s.match?(%r{\Ahttps?://(www\.)?youtube\.com/(watch|shorts/)}i)
   end
 
   # Builds the displayed title from the feed's original title and source name, using the blog or YouTube format setting. An empty format, a blank original title, or a format needing %{source} when no source name is known leaves the original title unchanged. The result is cut to max_topic_title_length.

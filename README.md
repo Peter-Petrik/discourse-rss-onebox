@@ -4,7 +4,7 @@ This plugin changes how topics imported by Discourse's bundled [RSS Polling](htt
 
 ## Project Status
 
-Early release, in use on a single production forum running Discourse 2026.7 ESR. See the [CHANGELOG](CHANGELOG.md) for release history and [Issues](https://github.com/Peter-Petrik/discourse-rss-onebox/issues) for known problems and planned work.
+Early release, in use on a single production forum running Discourse 2026.10. See the [CHANGELOG](CHANGELOG.md) for release history and [Issues](https://github.com/Peter-Petrik/discourse-rss-onebox/issues) for known problems and planned work.
 
 ## Features
 
@@ -12,8 +12,8 @@ Early release, in use on a single production forum running Discourse 2026.7 ESR.
 - **Scoped "Show Full Post" Suppression**: The button, which re-scrapes the article page and is redundant once the post is a onebox, is hidden only for topics in the configured categories. Everywhere else, core behaviour applies.
 - **Bulk Conversion of Existing Topics**: A rake task converts topics imported before the plugin was installed. It defaults to a dry run, is safe to repeat, and rewrites posts silently: no revision history, no bump, no notifications, and topic dates are unchanged.
 - **Feed Summaries (optional)**: When an article's own page provides no description, the preview shows the summary from the feed, or the article's opening paragraph if the feed has none. The summary appears inside the link preview, where the page's own description would be, or below the link when no preview can be built.
-- **YouTube Descriptions (optional)**: The full video description from the YouTube feed is shown below the player, with line breaks preserved and links clickable.
-- **Title Formats (optional)**: Separate formats for blog and YouTube topics, combining the post's title with fixed text and the blog's or channel's name, for example `Video: %{title}` or `%{source}: %{title}`. Existing topics are renamed silently.
+- **YouTube Descriptions (optional)**: The full video description from the YouTube feed is shown below the player, for regular videos and Shorts, with line breaks preserved and links clickable.
+- **Title Formats (optional)**: Separate formats for blog and YouTube topics (videos and Shorts), combining the post's title with fixed text and the blog's or channel's name, for example `Video: %{title}` or `%{source}: %{title}`. Existing topics are renamed silently.
 - **Display Names Page**: An admin page listing every RSS Polling feed with its published name and an optional display name to use in titles instead, with a button to refresh published names from the feeds.
 - **Protection Against Feed Updates**: Edits to a blog post or changes to a feed's format do not overwrite oneboxed topics.
 - **No Theme Component Required**: All behaviour is server-side, apart from a small stylesheet for spacing.
@@ -37,7 +37,7 @@ Summaries and descriptions are stored for every new import regardless of the two
 
 ## Prerequisites
 
-- **Discourse**: Developed and tested on 2026.7.3 (ESR). The plugin relies on the `topic_embed_import_create_args` modifier in core's `TopicEmbed.import` and on the RSS Polling plugin bundled with core since July 2025.
+- **Discourse**: Developed on 2026.7.3 (ESR); in use on 2026.10. The plugin relies on the `topic_embed_import_create_args` modifier in core's `TopicEmbed.import` and on the RSS Polling plugin bundled with core since July 2025.
 - **RSS Polling**: Enabled, with at least one feed importing into a category.
 - **Article metadata**: Onebox quality depends on each source site publishing Open Graph tags. Sites without `og:image` produce a onebox without an image.
 
@@ -72,6 +72,8 @@ RSS Polling imports each feed item through core's `TopicEmbed.import`, which pas
 ### Feed Summaries and YouTube Descriptions
 
 RSS Polling's parser drops `media:description` and plain-text summaries, so the plugin reads the feed's XML itself. It wraps RSS Polling's poll job to learn which feed is being polled, reads that feed once on the first new item of the poll (polls with no new items fetch nothing extra), and stores each new item's summary or video description on the post as a custom field. The summary is the item's `<description>` when it holds at least 80 characters of text, otherwise the opening paragraphs of the item's full body, and is capped at about 300 characters. Line breaks inside a paragraph become a ` · ` separator, so fields separated only by line breaks (for example a log entry's distance, duration, and crew) do not run together.
+
+A topic counts as YouTube when its URL is a YouTube video link: `youtube.com/watch` for regular videos or `youtube.com/shorts/` for Shorts, which channel feeds list with their own link form. The URL decides which title format applies and, in the enhance task, whether a topic is checked for a video description or for a summary. What is displayed depends on the rendered post: a stored description is added below a YouTube player, and a stored summary only to a link preview that has no description of its own.
 
 The stored text is added to the rendered post during core's post processing (the `post_process_cooked` event), after the onebox is built and before the rendered HTML is saved. A summary is added only when the rendered onebox has no description of its own, so sites that publish a description are unaffected. The post's raw body remains the bare URL.
 
@@ -135,12 +137,12 @@ The first run is a dry run that lists each topic ID, author and article URL, the
 
 ### Known Limitations
 
-- **Feed content updates are ignored**: For topics already imported into a configured category, changes to a feed item's content (for example an edited blog post, or a change to the feed format) no longer rewrite the post. Title, tag, and author changes still apply; because core rewrites the body together with a title or tag change, the plugin restores the onebox body silently afterwards, and that edit remains in the post's revision history. The plugin wraps core's `TopicEmbed.import` to achieve this, so it depends on that method's content processing. Keyword arguments added in newer Discourse versions, such as `truncate:`, are passed through, and the content fingerprint follows core's own truncation helpers; this is verified against Discourse 2026.7.3 and against `main` as of 24 September 2026.
+- **Feed content updates are ignored**: For topics already imported into a configured category, changes to a feed item's content (for example an edited blog post, or a change to the feed format) no longer rewrite the post. Title, tag, and author changes still apply; because core rewrites the body together with a title or tag change, the plugin restores the onebox body silently afterwards, and that edit remains in the post's revision history. The plugin wraps core's `TopicEmbed.import` to achieve this, so it depends on that method's content processing. Keyword arguments added in newer Discourse versions, such as `truncate:`, are passed through, and the content fingerprint follows core's own truncation helpers; this is verified against Discourse 2026.7.3, against `main` as of 24 September 2026, and against Discourse 2026.10.0.
 - **Lowercase URLs from versions before 0.1.2**: Versions 0.1.0 and 0.1.1 wrote the lowercased embed URL into the post body. Re-running `rss_onebox:convert` repairs video topics; for other topics the original-case URL is no longer stored, so their URLs stay lowercase, which resolves correctly on sites with lowercase slugs.
 - **Manual title edits**: A topic's title is rebuilt from the feed on every poll while its item is in the feed, so a title edited by hand in Discourse is replaced. Core behaves the same way without the plugin.
 - **Source names for older items**: For items no longer in any feed, the source name is found through the topic's author, which works only when that author has exactly one configured feed.
 - **Historical coverage**: Older items are recovered only where a source still exists. YouTube channel feeds hold the latest 15 videos and do not page, so older videos may get no description; non-WordPress feeds may not page; the article-page fallback is a heuristic that depends on the page layout.
-- **Dependence on RSS Polling internals**: Reading feed data depends on RSS Polling's poll job class and its `feed_url` and `rss_feed_id` arguments, and the Display names page reads RSS Polling's feed table, all verified against Discourse 2026.7.3.
+- **Dependence on RSS Polling internals**: Reading feed data depends on RSS Polling's poll job class and its `feed_url` and `rss_feed_id` arguments, and the Display names page reads RSS Polling's feed table, all verified against Discourse 2026.7.3 and 2026.10.0.
 - **Site-wide scope of the modifier**: The modifier applies to every `TopicEmbed.import` call targeting a configured category, including embeds created by other means than RSS Polling. Configured categories are expected to be dedicated to RSS imports.
 
 ## Future Enhancements

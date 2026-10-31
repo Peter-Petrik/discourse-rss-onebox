@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+# Discourse loads a plugin's lib/tasks twice: Plugin::Instance adds the folder as a Rake library, and the plugin's Rails engine, whose root is the plugin directory, loads the same files through its lib/tasks path. Rake appends a task's body on each definition, so without this guard the task would run twice in one invocation.
+return if Rake::Task.task_defined?("rss_onebox:enhance")
+
 # Brings existing RSS-imported topics in rss_onebox_categories up to date. Runs as a dry run unless APPLY=1 is set, and is safe to repeat. Prints a short progress line per feed and a summary at the end; VERBOSE=1 adds per-feed detail and a line for every topic that needs data or a new title.
 #
 # Summaries and descriptions: stores feed summaries and YouTube descriptions for topics that need them (YouTube topics without a stored description, and topics whose onebox has no description, or failed, without a stored summary), then rebakes those topics. Sources are tried in order: the item in the live feed, older pages of the same feed (WordPress's paged parameter), then the article page's first substantial paragraph. REBAKE=1 additionally rebakes every topic that already has stored data, which applies a change to either display setting.
