@@ -4,6 +4,7 @@ import { on } from "@ember/modifier";
 import { action } from "@ember/object";
 import { ajax } from "discourse/lib/ajax";
 import { popupAjaxError } from "discourse/lib/ajax-error";
+import { eq } from "discourse/truth-helpers";
 import DButton from "discourse/ui-kit/d-button";
 import DPageSubheader from "discourse/ui-kit/d-page-subheader";
 import { i18n } from "discourse-i18n";
@@ -13,16 +14,19 @@ const POLL_INTERVAL_MS = 3000;
 
 class DisplayNameRow extends Component {
   @tracked value = this.args.feed.display_name || "";
+  @tracked language = this.args.feed.language || "";
   @tracked saving = false;
   @tracked saved = false;
-
-  get changed() {
-    return this.value.trim() !== (this.args.feed.display_name || "");
-  }
 
   @action
   updateValue(event) {
     this.value = event.target.value;
+    this.saved = false;
+  }
+
+  @action
+  updateLanguage(event) {
+    this.language = event.target.value;
     this.saved = false;
   }
 
@@ -32,10 +36,11 @@ class DisplayNameRow extends Component {
     try {
       const result = await ajax(`${BASE_URL}/${this.args.feed.id}`, {
         type: "PUT",
-        data: { display_name: this.value.trim() },
+        data: { display_name: this.value.trim(), language: this.language },
       });
       this.args.onSaved(result.feed);
       this.value = result.feed.display_name || "";
+      this.language = result.feed.language || "";
       this.saved = true;
     } catch (error) {
       popupAjaxError(error);
@@ -77,6 +82,27 @@ class DisplayNameRow extends Component {
                 "admin.rss_onebox.display_names.fetch_error"
               }}</div>
           {{/if}}
+        </div>
+      </td>
+      <td class="d-table__cell --detail rss-onebox-display-name__edit">
+        <span class="d-table__mobile-label">{{i18n
+            "admin.rss_onebox.display_names.language"
+          }}</span>
+        <div class="rss-onebox-display-name__controls">
+          <select
+            aria-label={{i18n "admin.rss_onebox.display_names.language"}}
+            {{on "change" this.updateLanguage}}
+          >
+            <option value="" selected={{eq this.language ""}}>{{i18n
+                "admin.rss_onebox.display_names.detect_language"
+              }}</option>
+            {{#each @languages as |item|}}
+              <option
+                value={{item.value}}
+                selected={{eq this.language item.value}}
+              >{{item.name}}</option>
+            {{/each}}
+          </select>
         </div>
       </td>
       <td class="d-table__cell --detail rss-onebox-display-name__edit">
@@ -194,13 +220,20 @@ export default class RssOneboxDisplayNames extends Component {
                   "admin.rss_onebox.display_names.published_name"
                 }}</th>
               <th class="d-table__header-cell">{{i18n
+                  "admin.rss_onebox.display_names.language"
+                }}</th>
+              <th class="d-table__header-cell">{{i18n
                   "admin.rss_onebox.display_names.display_name"
                 }}</th>
             </tr>
           </thead>
           <tbody class="d-table__body">
             {{#each this.feeds key="id" as |feed|}}
-              <DisplayNameRow @feed={{feed}} @onSaved={{this.feedSaved}} />
+              <DisplayNameRow
+                @feed={{feed}}
+                @languages={{@model.languages}}
+                @onSaved={{this.feedSaved}}
+              />
             {{/each}}
           </tbody>
         </table>

@@ -24,6 +24,31 @@ module ::DiscourseRssOnebox
       else
         add_feed_data(doc, post)
       end
+      translate_preview(doc, post, localization.locale)
+    end
+
+    # Replaces the heading and the text with their translations where there are any. A player keeps its own title, which belongs to the video.
+    def self.translate_preview(doc, post, locale)
+      if (heading = Translator.heading(post, locale)) && (node = heading_node(doc))
+        node.content = heading
+      end
+
+      text = Translator.stored(post, locale)
+      return if text.nil?
+      if (description = doc.at_css(".rss-onebox-description"))
+        description.replace(video_html(text))
+      elsif (node = text_node(doc))
+        node.content = text.squish
+      end
+    end
+
+    def self.heading_node(doc)
+      doc.at_css("aside.onebox article.onebox-body h3 a") || doc.at_css("aside.onebox article.onebox-body h3")
+    end
+
+    # The preview's description: the first paragraph with text in the preview, or the summary below a bare link.
+    def self.text_node(doc)
+      doc.css("aside.onebox article.onebox-body > p, .rss-onebox-summary").find { |p| p.text.strip.present? }
     end
 
     # True when both the original and the copy are nothing but the article's link. False for a translation written by hand, such as text around the link, a named link, or a link to a translated article. Those are never changed.
@@ -72,14 +97,15 @@ module ::DiscourseRssOnebox
       end
     end
 
-    # The translated copies of a post that differ from the original.
+    # The translated copies of a post that differ from the original with its current translation.
     def self.incomplete_translations(post)
       return [] unless handles?(post)
-      original = with_feed_data(post.cooked, post)
       post.localizations.select do |localization|
         next false unless link_only?(post, localization)
         copy = Nokogiri::HTML5.fragment(localization.cooked.to_s)
+        original = with_feed_data(post.cooked, post)
         expected = follows_original?(original, copy) ? original : with_feed_data(localization.cooked, post)
+        translate_preview(expected, post, localization.locale)
         visible_content(expected) != visible_content(copy)
       end
     end
@@ -87,6 +113,32 @@ module ::DiscourseRssOnebox
     # What a reader sees. Attributes are left out except media sources, because other plugins add their own to one copy and not to another.
     def self.visible_content(doc)
       [doc.text.squish, doc.css("img, iframe, video, audio, source").map { |node| node["src"] }]
+    end
+
+    # How long nothing may have happened to a post before its copies are compared. Core and Discourse AI save the HTML of an original or a copy a few seconds after the event that queues the comparison.
+    QUIET_PERIOD = 1.minute
+
+    # Queues the job that brings a post's translated copies up to date. While one is queued, later events only record their time, so the several events of one import, or an event for a post the enhance task has already queued, do not add jobs.
+    def self.queue_refresh(post, delay = QUIET_PERIOD)
+      return if !SiteSetting.content_localization_enabled || post.nil? || !handles?(post)
+      key = refresh_key(post.id)
+      now = Time.now.to_i
+      return if Discourse.redis.set(key, now, xx: true, keepttl: true)
+      Discourse.redis.set(key, now, ex: (delay + 10.minutes).to_i)
+      Jobs.enqueue_in(delay, :rss_onebox_refresh_translations, post_id: post.id)
+    end
+
+    # Called when the job starts. Returns the seconds still missing from the quiet period, or 0 when the job can run, in which case the next event queues a new one.
+    def self.refresh_wait(post_id)
+      last_event = Discourse.redis.get(refresh_key(post_id)).to_i
+      wait = last_event + QUIET_PERIOD.to_i - Time.now.to_i
+      return wait if wait > 0
+      Discourse.redis.del(refresh_key(post_id))
+      0
+    end
+
+    def self.refresh_key(post_id)
+      "rss_onebox_refresh_#{post_id}"
     end
 
     # Queues core's own job for each incomplete translated copy. With recook, the job starts from the copy's stored text, so nothing is translated again. Returns the number queued.

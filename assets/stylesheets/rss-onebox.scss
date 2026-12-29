@@ -44,6 +44,14 @@
       min-width: 12em;
     }
 
+    select {
+      margin: 0;
+      height: auto;
+      padding: var(--space-2);
+      border: var(--d-input-border);
+      border-radius: var(--d-input-border-radius);
+    }
+
     // On phones the wrapper and field size only from the space beside the label, never from the field's natural width; without min-width: 0 and width: 0 the row grows wider than the screen.
     @include viewport.until(md) {
       flex: 1 1 auto;
@@ -51,7 +59,8 @@
       justify-content: flex-end;
       margin-left: var(--space-2);
 
-      input[type="text"] {
+      input[type="text"],
+      select {
         flex: 1 1 auto;
         width: 0;
         min-width: 0;

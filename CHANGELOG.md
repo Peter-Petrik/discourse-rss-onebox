@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions 0.2.3 and 0.2.4 added features in patch releases; later feature releases increment the minor version.
 
+## [0.3.0] - 2026-12-29
+
+### Added
+- **Translated Previews**: With the new `rss_onebox_translate_previews` setting (off by default) and content localization, readers of a translated copy see the link preview in their language. The heading is the topic's translated title without its source prefix. The preview's text or the YouTube description is translated with Discourse AI's post translator, usually one request per post and language, and stored, so rendering never repeats a request. The original post does not change. `rss_onebox:enhance` counts the texts of existing topics that have no translation and, with `APPLY=1`, queues them.
+- **Feed Languages**: The Display names page has a language for each feed. Discourse detects a post's language from its content, which for these posts is little more than a link, and a wrong result left some readers with an untranslated copy. A chosen language is set on new imports and corrects the feed's existing topics and their machine translations.
+
+### Fixed
+- **Outdated Title Translations**: Discourse translates a changed title again only after a revision, which the plugin's silent renames do not create, so translated titles kept the old name or prefix. With `rss_onebox_translate_previews` on, a renamed topic's title is translated again.
+- **Articles Listed in Two Feeds**: A topic whose article appears in two feeds took the source name and title of whichever feed was polled last, so it was renamed at every poll. It now keeps the feed stored on it, and that feed's title, for as long as that feed exists.
+- **Stored Data Lost During an Enhance Run**: The enhance task wrote all of a post's custom fields from a copy read at its start, which could remove fields stored by another job while the task was reading feeds. The plugin now writes only the fields it changes.
+
 ## [0.2.10] - 2026-12-29
 
 ### Fixed
@@ -108,6 +119,7 @@ All notable changes to this project are documented in this file. The format is b
 - **Convert Task**: `rss_onebox:convert` converts topics imported before installation. It defaults to a dry run, is safe to repeat, and rewrites posts silently.
 - **Settings**: `rss_onebox_enabled` and `rss_onebox_categories`.
 
+[0.3.0]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.10...v0.3.0
 [0.2.10]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.7...v0.2.8

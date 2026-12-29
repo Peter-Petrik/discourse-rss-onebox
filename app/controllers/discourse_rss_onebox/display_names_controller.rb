@@ -7,15 +7,19 @@ module ::DiscourseRssOnebox
     REFRESH_TIMEOUT = 15.minutes
 
     def index
-      render json: { feeds: feeds.map { |feed| serialize(feed) }, refresh_running: refresh_running? }
+      languages = LocaleSiteSetting.values.map { |l| { value: l[:value], name: l[:native_name].presence || l[:value] } }
+      render json: { feeds: feeds.map { |feed| serialize(feed) }, languages: languages, refresh_running: refresh_running? }
     end
 
     def update
       feed = rss_feed_class&.find_by(id: params[:feed_id]) || raise(Discourse::NotFound)
-      name = params[:display_name].to_s.squish
-      key = "display_name:#{feed.id}"
-      name.present? ? PluginStore.set(PLUGIN_NAME, key, name) : PluginStore.remove(PLUGIN_NAME, key)
+      language = params[:language].to_s
+      raise Discourse::InvalidParameters.new(:language) if language.present? && LocaleSiteSetting.supported_locales.exclude?(language)
+
+      store("display_name:#{feed.id}", params[:display_name].to_s.squish) if params.key?(:display_name)
+      store("language:#{feed.id}", language) if params.key?(:language)
       Jobs.enqueue(:rss_onebox_rerender_titles, feed_id: feed.id)
+      Jobs.enqueue(:rss_onebox_apply_language, feed_id: feed.id) if language.present?
       render json: { feed: serialize(feed) }
     end
 
@@ -28,6 +32,10 @@ module ::DiscourseRssOnebox
     end
 
     private
+
+    def store(key, value)
+      value.present? ? PluginStore.set(PLUGIN_NAME, key, value) : PluginStore.remove(PLUGIN_NAME, key)
+    end
 
     def rss_feed_class
       defined?(::DiscourseRssPolling::RssFeed) ? ::DiscourseRssPolling::RssFeed : nil
@@ -51,6 +59,7 @@ module ::DiscourseRssOnebox
         author: feed.user&.username || Discourse.system_user.username,
         published_name: ::DiscourseRssOnebox.published_name(feed.id),
         display_name: ::DiscourseRssOnebox.display_name(feed.id),
+        language: ::DiscourseRssOnebox.language(feed.id),
         fetch_error: PluginStore.get(PLUGIN_NAME, "fetch_error:#{feed.id}").present?,
       }
     end

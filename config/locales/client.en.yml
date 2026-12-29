@@ -12,7 +12,7 @@ en:
         display_names:
           title: "Display names"
           nav_description: "Names shown for each feed in topic titles"
-          description: "The name that replaces the source placeholder in the title format settings. Leave a display name blank to use the name the feed publishes. Saving a name renames that feed's topics silently."
+          description: "The name that replaces the source placeholder in the title format settings. Leave a display name blank to use the name the feed publishes. Saving a name renames that feed's topics silently. The language is the one the feed is written in, and saving it also corrects the feed's existing topics. Detect automatically leaves the choice to Discourse for each post."
           refresh: "Refresh published names"
           refreshing: "Refreshing published names…"
           feed: "Feed"
@@ -20,6 +20,8 @@ en:
           disabled: "disabled in RSS Polling"
           published_name: "Published name"
           display_name: "Display name"
+          language: "Language"
+          detect_language: "Detect automatically"
           not_read_yet: "Not read yet"
           fetch_error: "Could not be read at the last refresh"
           save: "Save"

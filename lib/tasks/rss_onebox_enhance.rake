@@ -9,7 +9,7 @@ return if Rake::Task.task_defined?("rss_onebox:enhance")
 #
 # Titles: re-renders each topic's title from its original feed title and source name using the title format settings, renaming silently (no revision, bump, or notification). The topic's feed is the one containing its item, or else the only configured feed with the same author; the source name is that feed's display name (set on the plugin's Display names page), else its published name. The feed's published name and the topic's feed ID are recorded for later re-rendering.
 #
-# Translated copies: counts the translated copies that differ from the original, and queues them to be rendered again. Nothing is translated again.
+# Translated copies: counts the translated copies that differ from the original with its current translation, and queues them to be rendered again. With rss_onebox_translate_previews on, it also counts the texts without a translation and queues them, spaced out so that translating a large backlog leaves the other background jobs room to run.
 #
 # Only feeds enabled in RSS Polling are read.
 desc "Store feed summaries, YouTube descriptions, and formatted titles for existing RSS-imported topics (dry run unless APPLY=1; REBAKE=1 to re-render all; VERBOSE=1 for per-topic lines)"
@@ -21,6 +21,7 @@ task "rss_onebox:enhance" => :environment do
   rebake_all = ENV["REBAKE"] == "1"
   verbose = ENV["VERBOSE"] == "1"
   max_pages = 20
+  translation_spacing = 10.seconds
   onebox = DiscourseRssOnebox
   settings_url = "#{Discourse.base_url}/admin/site_settings/category/discourse_rss_onebox?filter=plugin%3Adiscourse-rss-onebox"
   host = ->(url) { URI.parse(url).host.to_s.sub(/\Awww\./, "") rescue "" }
@@ -35,6 +36,9 @@ task "rss_onebox:enhance" => :environment do
   }.each do |setting, effect|
     next if SiteSetting.public_send(setting)
     warnings << "#{setting} is off, so #{effect} until it is turned on and this task is run with REBAKE=1 APPLY=1. Settings: #{settings_url}"
+  end
+  if onebox::Translator.enabled? && !onebox::Translator.model_available?
+    warnings << "rss_onebox_translate_previews is on, but Discourse AI translation is not available, so only headings are translated"
   end
   warnings.each { |w| puts "WARNING: #{w}" }
 
@@ -116,8 +120,8 @@ task "rss_onebox:enhance" => :environment do
       next
     end
     next unless apply
-    embed.post.custom_fields[kind == :video ? onebox::VIDEO_FIELD : onebox::SUMMARY_FIELD] = value
-    embed.post.save_custom_fields(true)
+    # Reading the feeds takes minutes, so only this field is written: jobs may have stored others meanwhile.
+    embed.post.upsert_custom_fields((kind == :video ? onebox::VIDEO_FIELD : onebox::SUMMARY_FIELD) => value)
     changed << embed.post
   end
 
@@ -141,7 +145,8 @@ task "rss_onebox:enhance" => :environment do
       candidates = feeds_by_author[topic.user_id] || []
       feed = candidates.first if candidates.size == 1
     end
-    feed_id = feed&.id || post.custom_fields[onebox::FEED_ID_FIELD].presence
+    feed_id = onebox.feed_id_for(post.custom_fields[onebox::FEED_ID_FIELD], feed&.id)
+    feed = all_feeds.find { |f| f.id.to_s == feed_id.to_s }
     published = (feed && feed_source[feed.id]).presence || post.custom_fields[onebox::SOURCE_FIELD].presence
     source = onebox.resolve_source(feed_id, published)
     youtube = onebox.youtube_url?(post.raw.strip)
@@ -160,13 +165,31 @@ task "rss_onebox:enhance" => :environment do
     end
   end
 
+  # Queued before the rebakes, whose own refresh jobs would otherwise make all requests at once.
+  texts_to_translate = 0
+  posts_to_translate = 0
+  gets_text = needed.filter_map { |url, (embed, _)| embed.post.id if found.dig(url, 0).present? }.to_set
+  shown = { video: SiteSetting.rss_onebox_youtube_descriptions, summary: SiteSetting.rss_onebox_enhanced }
+  shows_new_text = needed.filter_map { |url, (embed, kind)| embed.post.id if found.dig(url, 0).present? && shown[kind] }.to_set
+  if onebox::Translator.enabled? && onebox::Translator.model_available?
+    embeds.each do |embed|
+      # A text found in this run is part of the post only after its rebake.
+      pending = shows_new_text.include?(embed.post.id) ? onebox::Translator.copy_locales(embed.post) : onebox::Translator.pending_locales(embed.post)
+      next if pending.empty?
+      detail.("translations | topic #{embed.topic_id} | #{pending.join(", ")}")
+      onebox::Renderer.queue_refresh(embed.post, 1.minute + posts_to_translate * translation_spacing) if apply
+      texts_to_translate += pending.size
+      posts_to_translate += 1
+    end
+  end
+
   rebake_count = changed.uniq(&:id).size
   changed.uniq(&:id).each(&:rebake!) if apply
 
   # A rebake also renders the post's translated copies again, so rebaked posts are left out.
   stale_translations = 0
   if SiteSetting.content_localization_enabled
-    rebaked_ids = changed.map(&:id).to_set.merge(needed.filter_map { |url, (embed, _)| embed.post.id if found.dig(url, 0).present? })
+    rebaked_ids = changed.map(&:id).to_set.merge(gets_text)
     embeds.each do |embed|
       next if rebaked_ids.include?(embed.post.id)
       stale = apply ? onebox::Renderer.refresh_translations(embed.post) : onebox::Renderer.incomplete_translations(embed.post).size
@@ -189,11 +212,15 @@ task "rss_onebox:enhance" => :environment do
     before, after = g[:example]
     puts "    #{name}: #{g[:count]}, e.g. \"#{before.truncate(40)}\" -> \"#{after.truncate(60)}\""
   end
+  if texts_to_translate > 0
+    minutes = 1 + (posts_to_translate * translation_spacing / 1.minute.to_f).ceil
+    puts "  Translations: #{count.(texts_to_translate, "text")} of #{count.(posts_to_translate, "topic")} #{apply ? "queued, done in about #{count.(minutes, "minute")}" : "to translate"}"
+  end
   puts "  Translated copies: #{stale_translations} #{apply ? "queued for refresh" : "to refresh"}" if stale_translations > 0
   warnings.each { |w| puts "  Warning: #{w}" }
   if apply
     puts "  Done."
-  elsif to_store > 0 || rename_total > 0 || rebake_count > 0 || stale_translations > 0
+  elsif to_store > 0 || rename_total > 0 || rebake_count > 0 || stale_translations > 0 || texts_to_translate > 0
     puts "  Next: re-run with APPLY=1 to write these changes. Add VERBOSE=1 to list every topic."
   else
     puts "  Nothing to change."

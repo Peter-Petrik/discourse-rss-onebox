@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # name: discourse-rss-onebox
-# about: Renders RSS Polling imports in selected categories as a onebox of the article URL, with optional feed summaries, YouTube descriptions, and title formats, and hides "Show Full Post" there
-# version: 0.2.10
+# about: Renders RSS Polling imports in selected categories as a onebox of the article URL, with optional feed summaries, YouTube descriptions, title formats, and translated previews, and hides "Show Full Post" there
+# version: 0.3.0
 # authors: Peter Petrik
 # url: https://github.com/Peter-Petrik/discourse-rss-onebox
 
@@ -19,6 +19,7 @@ end
 require_relative "lib/discourse_rss_onebox/engine"
 require_relative "lib/discourse_rss_onebox/feed_reader"
 require_relative "lib/discourse_rss_onebox/renderer"
+require_relative "lib/discourse_rss_onebox/translator"
 
 Discourse::Application.routes.append { mount ::DiscourseRssOnebox::Engine, at: "/admin/plugins/rss_onebox" }
 
@@ -49,6 +50,11 @@ module ::DiscourseRssOnebox
 
   def self.published_name(feed_id)
     feed_id.present? ? PluginStore.get(PLUGIN_NAME, "published_name:#{feed_id}").presence : nil
+  end
+
+  # The language a feed is written in, set on the Display names page, or nil when Discourse detects it for each post.
+  def self.language(feed_id)
+    feed_id.present? ? PluginStore.get(PLUGIN_NAME, "language:#{feed_id}").presence : nil
   end
 
   # Records a feed's published name. Returns true when it changed.
@@ -84,7 +90,7 @@ module ::DiscourseRssOnebox
 
   # Builds the displayed title from the feed's original title and source name, using the blog or YouTube format setting. An empty format, a blank original title, or a format needing %{source} when no source name is known leaves the original title unchanged. The result is cut to max_topic_title_length.
   def self.format_title(original, source, youtube:)
-    format = youtube ? SiteSetting.rss_onebox_youtube_title_format : SiteSetting.rss_onebox_blog_title_format
+    format = title_format(youtube: youtube)
     return original if format.blank? || original.blank?
     return original if format.include?("%{source}") && source.blank?
 
@@ -95,27 +101,34 @@ module ::DiscourseRssOnebox
     result.length > max ? "#{result[0, max - 1].rstrip}…" : result
   end
 
+  def self.title_format(youtube:)
+    (youtube ? SiteSetting.rss_onebox_youtube_title_format : SiteSetting.rss_onebox_blog_title_format).to_s
+  end
+
   def self.format_needs_source?(youtube)
-    format = youtube ? SiteSetting.rss_onebox_youtube_title_format : SiteSetting.rss_onebox_blog_title_format
-    format.to_s.include?("%{source}")
+    title_format(youtube: youtube).include?("%{source}")
   end
 
   # Renames a topic without a revision, bump, or notification. Assigning the title updates the slug and fancy title, and saving re-indexes the topic for search.
   def self.rename!(topic, title)
     topic.title = title
     topic.save!(validate: false)
+    # Discourse translates a changed title only after a revision, which a silent rename does not create.
+    Jobs.enqueue(:rss_onebox_retranslate_title, topic_id: topic.id) if Translator.enabled?
   end
 
   # Stores the feed's original title, published source name, and feed ID on the first post, saving only when something changed.
   def self.store_title_data!(post, original, source, feed_id = nil)
-    fields = post.custom_fields
-    changed = false
-    { ORIGINAL_TITLE_FIELD => original, SOURCE_FIELD => source, FEED_ID_FIELD => feed_id&.to_s }.each do |key, value|
-      next if value.blank? || fields[key] == value
-      fields[key] = value
-      changed = true
-    end
-    post.save_custom_fields(true) if changed
+    data = { ORIGINAL_TITLE_FIELD => original, SOURCE_FIELD => source, FEED_ID_FIELD => feed_id&.to_s }
+    changed = data.reject { |key, value| value.blank? || post.custom_fields[key] == value }
+    # Only these fields are written: a job may have stored others since the post was loaded.
+    post.upsert_custom_fields(changed) if changed.any?
+  end
+
+  # The feed a topic belongs to. An article can be listed in several feeds, so an existing topic stays with the feed stored on it for as long as that feed exists; following whichever feed was read last would rename the topic on every poll.
+  def self.feed_id_for(stored_id, read_id)
+    return read_id.presence || stored_id if stored_id.blank? || read_id.blank? || !defined?(::DiscourseRssPolling::RssFeed)
+    ::DiscourseRssPolling::RssFeed.exists?(id: stored_id) ? stored_id : read_id
   end
 
   # A post is correct when its body is a bare URL that normalises to the embed URL; this accepts original-case URLs and trailing slashes.
@@ -156,11 +169,15 @@ module ::DiscourseRssOnebox
       if configured && title.present?
         youtube = ::DiscourseRssOnebox.youtube_url?(url)
         fields = protect ? embed.post&.custom_fields : nil
-        feed_id = Thread.current[:rss_onebox_feed_id].presence || fields&.[](::DiscourseRssOnebox::FEED_ID_FIELD)
-        polled = Thread.current[:rss_onebox_feed_data] ? ::DiscourseRssOnebox::FeedReader.current_source : nil
+        polled_id = Thread.current[:rss_onebox_feed_id]
+        feed_id = ::DiscourseRssOnebox.feed_id_for(fields&.[](::DiscourseRssOnebox::FEED_ID_FIELD), polled_id)
+        own_feed = polled_id.blank? || feed_id.to_s == polled_id.to_s
+        polled = own_feed && Thread.current[:rss_onebox_feed_data] ? ::DiscourseRssOnebox::FeedReader.current_source : nil
         published = polled || fields&.[](::DiscourseRssOnebox::SOURCE_FIELD)
+        # Another feed can list the same article under another title.
+        original_title = fields[::DiscourseRssOnebox::ORIGINAL_TITLE_FIELD].presence || title if protect && !own_feed && fields
         needs_source = ::DiscourseRssOnebox.format_needs_source?(youtube)
-        if published.blank? && needs_source && ::DiscourseRssOnebox.display_name(feed_id).blank?
+        if published.blank? && needs_source && own_feed && ::DiscourseRssOnebox.display_name(feed_id).blank?
           published = ::DiscourseRssOnebox::FeedReader.current_source
         end
         source = ::DiscourseRssOnebox.resolve_source(feed_id, published)
@@ -228,14 +245,22 @@ after_initialize do
   on(:post_process_cooked) do |doc, post|
     ::DiscourseRssOnebox::Renderer.apply(doc, post)
     # The HTML is saved after this event, so the comparison with the translated copies runs in a job a minute later.
-    if SiteSetting.content_localization_enabled && ::DiscourseRssOnebox::Renderer.handles?(post)
-      Jobs.enqueue_in(1.minute, :rss_onebox_refresh_translations, post_id: post.id)
-    end
+    ::DiscourseRssOnebox::Renderer.queue_refresh(post)
   end
 
   # Core's equivalent event for each translated copy of a post.
   on(:post_process_localized_cooked) do |doc, post, localization|
     ::DiscourseRssOnebox::Renderer.apply_to_translation(doc, post, localization)
+  end
+
+  register_post_custom_field_type(::DiscourseRssOnebox::TRANSLATIONS_FIELD, :json)
+
+  # A new translated copy needs its text translated, and a new or changed title translation is the heading of the copy in that language.
+  add_model_callback(:post_localization, :after_commit, on: :create) do
+    ::DiscourseRssOnebox::Renderer.queue_refresh(post) if ::DiscourseRssOnebox::Translator.enabled?
+  end
+  add_model_callback(:topic_localization, :after_commit, on: %i[create update]) do
+    ::DiscourseRssOnebox::Renderer.queue_refresh(topic&.first_post) if ::DiscourseRssOnebox::Translator.enabled?
   end
 
   # Core's TopicEmbed.import passes its PostCreator arguments through this modifier before creating the topic. Replacing the body with the bare article URL lets core's onebox build the preview (title, og:image, og:description) from the article page, instead of the feed body truncated to its first paragraphs. The modifier only runs while the plugin is enabled (DiscoursePluginRegistry.apply_modifier checks plugin enabled state).
@@ -256,6 +281,8 @@ after_initialize do
       fields[::DiscourseRssOnebox::ORIGINAL_TITLE_FIELD] = original if original.present?
       fields[::DiscourseRssOnebox::SOURCE_FIELD] = source if source.present?
       feed_id = Thread.current[:rss_onebox_topic_feed_id]
+      # Discourse detects a language only when none is set. For these posts it would have little more than a URL to go by.
+      args[:locale] = ::DiscourseRssOnebox.language(feed_id) if ::DiscourseRssOnebox.language(feed_id)
       fields[::DiscourseRssOnebox::FEED_ID_FIELD] = feed_id.to_s if feed_id.present?
       args[:custom_fields] = (args[:custom_fields] || {}).merge(fields) if fields.present?
     end
