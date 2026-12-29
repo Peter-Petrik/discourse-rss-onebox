@@ -4,7 +4,7 @@ This plugin changes how topics imported by Discourse's bundled [RSS Polling](htt
 
 ## Project Status
 
-Early release, in use on a single production forum running Discourse 2026.10. See the [CHANGELOG](CHANGELOG.md) for release history and [Issues](https://github.com/Peter-Petrik/discourse-rss-onebox/issues) for known problems and planned work.
+Early release, in use on a single production forum running Discourse 2026.11. See the [CHANGELOG](CHANGELOG.md) for release history and [Issues](https://github.com/Peter-Petrik/discourse-rss-onebox/issues) for known problems and planned work.
 
 ## Features
 
@@ -13,6 +13,7 @@ Early release, in use on a single production forum running Discourse 2026.10. Se
 - **Bulk Conversion of Existing Topics**: A rake task converts topics imported before the plugin was installed. It defaults to a dry run, is safe to repeat, and rewrites posts silently: no revision history, no bump, no notifications, and topic dates are unchanged.
 - **Feed Summaries (optional)**: When an article's own page provides no description, the preview shows the summary from the feed, or the article's opening paragraph if the feed has none. The summary appears inside the link preview, where the page's own description would be, or below the link when no preview can be built.
 - **YouTube Descriptions (optional)**: The full video description from the YouTube feed is shown below the player, for regular videos and Shorts, with line breaks preserved and links clickable.
+- **Complete Translated Copies**: On forums that use Discourse's content localization, the translated copies of an imported post show the same link preview, feed summary, and video description as the original.
 - **Title Formats (optional)**: Separate formats for blog and YouTube topics (videos and Shorts), combining the post's title with fixed text and the blog's or channel's name, for example `Video: %{title}` or `%{source}: %{title}`. Existing topics are renamed silently.
 - **Display Names Page**: An admin page listing every RSS Polling feed with its published name and an optional display name to use in titles instead, with a button to refresh published names from the feeds.
 - **Protection Against Feed Updates**: Edits to a blog post or changes to a feed's format do not overwrite oneboxed topics.
@@ -37,7 +38,7 @@ Summaries and descriptions are stored for every new import regardless of the two
 
 ## Prerequisites
 
-- **Discourse**: Developed on 2026.7.3 (ESR); in use on 2026.10. The plugin relies on the `topic_embed_import_create_args` modifier in core's `TopicEmbed.import` and on the RSS Polling plugin bundled with core since July 2025.
+- **Discourse**: Developed on 2026.7.3 (ESR); in use on 2026.11, and tested on 2026.12.0. The plugin relies on the `topic_embed_import_create_args` modifier in core's `TopicEmbed.import` and on the RSS Polling plugin bundled with core since July 2025.
 - **RSS Polling**: Enabled, with at least one feed importing into a category.
 - **Article metadata**: Onebox quality depends on each source site publishing Open Graph tags. Sites without `og:image` produce a onebox without an image.
 
@@ -77,6 +78,14 @@ A topic counts as YouTube when its URL is a YouTube video link: `youtube.com/wat
 
 The stored text is added to the rendered post during core's post processing (the `post_process_cooked` event), after the onebox is built and before the rendered HTML is saved. A summary is added only when the rendered onebox has no description of its own, so sites that publish a description are unaffected. The post's raw body remains the bare URL.
 
+### Translated Copies
+
+With content localization on, Discourse stores a separately rendered copy of each post for every language and fetches the link preview for each copy again. That fetch can fail or return less than the original has, and core keeps the result until the next rebake. During core's `post_process_localized_cooked` event, the plugin therefore gives each copy what the original shows: the preview, with the feed summary or video description. A copy's own preview is used only while the original has none.
+
+Core renders the original and its copies in separate jobs, in no fixed order. A minute after the original is rendered, the plugin compares the copies with it and renders again any that differ. Nothing is translated again.
+
+This applies only to copies whose text is the same bare link as the original's, which is what machine translation leaves of it. A translation written by hand, with other text, a named link, or a link to a translated article, is never changed.
+
 ### Title Formats
 
 A format is plain text containing `%{title}` (the post's or video's title as published in the feed) and optionally `%{source}` (the blog's or channel's name: the feed's display name if one is set on the Display names page, otherwise the feed's own published title with trailing punctuation removed). If a format uses `%{source}` and no source name is known, the title is left unchanged. The result is cut to Discourse's `max_topic_title_length`.
@@ -99,9 +108,11 @@ Published names are recorded whenever a feed is read: during polls that import a
 
 For summaries and descriptions, it considers only topics that need data: YouTube topics without a stored description, and topics whose onebox has no description (or failed) without a stored summary. For each, it tries in order: the item in the live feed, older pages of the same feed (`?paged=2`, `?paged=3`, and so on, which WordPress supports; it stops at the first page that fails, is empty, or repeats), and finally the first paragraph of at least 80 characters in the article page's main content. Topics with no source found are reported.
 
+The task also counts translated copies that differ from the original (see Translated Copies above) and, with `APPLY=1`, queues them to be rendered again.
+
 For titles, the topic's feed is the one that contains its item or, for items no longer in any feed, the only configured feed with the same author as the topic; the source name is that feed's display name, else its published name. The task also records each feed's published name and each topic's feed ID, which the Display names page and later re-renders use. Topics whose source name cannot be determined keep an unformatted title and are counted in the summary line. Renaming is silent, as on polls.
 
-Only feeds enabled in RSS Polling are read; disabled feeds are still used to match older topics to a feed by author. The task prints a short progress line per feed, then a summary: feeds read and any that could not be read, summaries and descriptions to store and any without a source, rebakes, and titles to rename grouped by source name with one example rename each. `VERBOSE=1` adds per-feed detail and a line for every topic that needs data or a new title. The task warns, with a link to the plugin's settings, when either display setting is off, because stored summaries and descriptions are not displayed until the setting is on.
+Only feeds enabled in RSS Polling are read; disabled feeds are still used to match older topics to a feed by author. The task prints a short progress line per feed, then a summary: feeds read and any that could not be read, summaries and descriptions to store and any without a source, rebakes, titles to rename grouped by source name with one example rename each, and translated copies to refresh. `VERBOSE=1` adds per-feed detail and a line for every topic that needs data or a new title. The task warns, with a link to the plugin's settings, when either display setting is off, because stored summaries and descriptions are not displayed until the setting is on.
 
 ```bash
 cd /var/discourse
@@ -118,6 +129,7 @@ When to run the task:
 1. After installing the plugin, or upgrading from a version before 0.2.0, to backfill summaries, descriptions, and titles.
 2. After changing a title format, to rename topics whose post is no longer in its feed; topics still in the feed are renamed at their next poll.
 3. With `REBAKE=1`, after turning either display setting on or off.
+4. After upgrading from a version before 0.2.10 on a forum with content localization, to complete the existing translated copies.
 
 It is not needed after saving a display name or using **Refresh published names**, because both re-render the affected titles themselves.
 

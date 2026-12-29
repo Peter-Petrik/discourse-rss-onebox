@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions 0.2.3 and 0.2.4 added features in patch releases; later feature releases increment the minor version.
 
+## [0.2.10] - 2026-12-29
+
+### Fixed
+- **Incomplete Translated Copies**: On forums with content localization, Discourse renders each translated copy of a post separately, and the plugin added feed summaries and YouTube descriptions only to the original. Readers of a translated copy saw a link preview without its text or a player without its description. Both are now added to translated copies as well.
+- **Bare Links in Translated Copies**: Discourse fetches the link preview for each translated copy again and keeps the result until the next rebake, so a failed fetch left the copy as a bare link although the original had its preview. A translated copy that is only the link now shows what the original shows. A job a minute after the original is rendered refreshes copies that differ, and `rss_onebox:enhance` counts existing ones and refreshes them with `APPLY=1`, without translating anything again. Translations written by hand are not changed.
+- **Display Name Label on Phones**: On the Display names page, the "Display name" label sat above the middle of the field beside it on narrow screens. It is now centred on the field.
+
 ## [0.2.9] - 2026-10-31
 
 ### Fixed
@@ -101,6 +108,7 @@ All notable changes to this project are documented in this file. The format is b
 - **Convert Task**: `rss_onebox:convert` converts topics imported before installation. It defaults to a dry run, is safe to repeat, and rewrites posts silently.
 - **Settings**: `rss_onebox_enabled` and `rss_onebox_categories`.
 
+[0.2.10]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/Peter-Petrik/discourse-rss-onebox/compare/v0.2.6...v0.2.7

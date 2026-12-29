@@ -63,6 +63,13 @@
     }
   }
 
+  // Core stretches the label to the height of the field beside it, which leaves its text at the top.
+  &__edit {
+    @include viewport.until(md) {
+      align-items: center;
+    }
+  }
+
   &__value {
     @include viewport.until(md) {
       min-width: 0;

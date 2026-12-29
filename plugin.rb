@@ -2,7 +2,7 @@
 
 # name: discourse-rss-onebox
 # about: Renders RSS Polling imports in selected categories as a onebox of the article URL, with optional feed summaries, YouTube descriptions, and title formats, and hides "Show Full Post" there
-# version: 0.2.9
+# version: 0.2.10
 # authors: Peter Petrik
 # url: https://github.com/Peter-Petrik/discourse-rss-onebox
 
@@ -225,7 +225,18 @@ after_initialize do
   end
 
   # Adds stored feed data (summary, YouTube description) to the rendered post. Runs only while the plugin is enabled.
-  on(:post_process_cooked) { |doc, post| ::DiscourseRssOnebox::Renderer.apply(doc, post) }
+  on(:post_process_cooked) do |doc, post|
+    ::DiscourseRssOnebox::Renderer.apply(doc, post)
+    # The HTML is saved after this event, so the comparison with the translated copies runs in a job a minute later.
+    if SiteSetting.content_localization_enabled && ::DiscourseRssOnebox::Renderer.handles?(post)
+      Jobs.enqueue_in(1.minute, :rss_onebox_refresh_translations, post_id: post.id)
+    end
+  end
+
+  # Core's equivalent event for each translated copy of a post.
+  on(:post_process_localized_cooked) do |doc, post, localization|
+    ::DiscourseRssOnebox::Renderer.apply_to_translation(doc, post, localization)
+  end
 
   # Core's TopicEmbed.import passes its PostCreator arguments through this modifier before creating the topic. Replacing the body with the bare article URL lets core's onebox build the preview (title, og:image, og:description) from the article page, instead of the feed body truncated to its first paragraphs. The modifier only runs while the plugin is enabled (DiscoursePluginRegistry.apply_modifier checks plugin enabled state).
   register_modifier(:topic_embed_import_create_args) do |args|

@@ -9,6 +9,8 @@ return if Rake::Task.task_defined?("rss_onebox:enhance")
 #
 # Titles: re-renders each topic's title from its original feed title and source name using the title format settings, renaming silently (no revision, bump, or notification). The topic's feed is the one containing its item, or else the only configured feed with the same author; the source name is that feed's display name (set on the plugin's Display names page), else its published name. The feed's published name and the topic's feed ID are recorded for later re-rendering.
 #
+# Translated copies: counts the translated copies that differ from the original, and queues them to be rendered again. Nothing is translated again.
+#
 # Only feeds enabled in RSS Polling are read.
 desc "Store feed summaries, YouTube descriptions, and formatted titles for existing RSS-imported topics (dry run unless APPLY=1; REBAKE=1 to re-render all; VERBOSE=1 for per-topic lines)"
 task "rss_onebox:enhance" => :environment do
@@ -160,6 +162,19 @@ task "rss_onebox:enhance" => :environment do
 
   rebake_count = changed.uniq(&:id).size
   changed.uniq(&:id).each(&:rebake!) if apply
+
+  # A rebake also renders the post's translated copies again, so rebaked posts are left out.
+  stale_translations = 0
+  if SiteSetting.content_localization_enabled
+    rebaked_ids = changed.map(&:id).to_set.merge(needed.filter_map { |url, (embed, _)| embed.post.id if found.dig(url, 0).present? })
+    embeds.each do |embed|
+      next if rebaked_ids.include?(embed.post.id)
+      stale = apply ? onebox::Renderer.refresh_translations(embed.post) : onebox::Renderer.incomplete_translations(embed.post).size
+      detail.("translated copies | topic #{embed.topic_id} | #{count.(stale, "copy")} to refresh") if stale > 0
+      stale_translations += stale
+    end
+  end
+
   rename_total = renames.values.sum { |g| g[:count] }
   to_store = needed.size - missing.values.sum
 
@@ -174,10 +189,11 @@ task "rss_onebox:enhance" => :environment do
     before, after = g[:example]
     puts "    #{name}: #{g[:count]}, e.g. \"#{before.truncate(40)}\" -> \"#{after.truncate(60)}\""
   end
+  puts "  Translated copies: #{stale_translations} #{apply ? "queued for refresh" : "to refresh"}" if stale_translations > 0
   warnings.each { |w| puts "  Warning: #{w}" }
   if apply
     puts "  Done."
-  elsif to_store > 0 || rename_total > 0 || rebake_count > 0
+  elsif to_store > 0 || rename_total > 0 || rebake_count > 0 || stale_translations > 0
     puts "  Next: re-run with APPLY=1 to write these changes. Add VERBOSE=1 to list every topic."
   else
     puts "  Nothing to change."
